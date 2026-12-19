@@ -6,6 +6,9 @@ Un visualizador de video ligero y rápido para capturadoras de video, cámaras w
 ![React](https://img.shields.io/badge/React-19.1-61dafb)
 ![TailwindCSS](https://img.shields.io/badge/TailwindCSS-4.1-38bdf8)
 
+> [!NOTE]
+> En [`native/`](native/README.md) hay un prototipo completamente nativo (Rust, GStreamer y Slint) que busca reemplazar a la versión con Tauri y React descrita aquí.
+
 ## ✨ Características
 
 - 🎮 **Visualización en tiempo real** de capturadoras de video y cámaras
@@ -279,7 +282,9 @@ Los componentes están en `src/components/` y son fácilmente modificables.
 
 ## 📝 Licencia
 
-MIT License - Siéntete libre de usar, modificar y distribuir.
+[GPL-3.0-or-later](LICENSE). Puedes usar, modificar y distribuir la aplicación; si la distribuyes, modificada o no, debes ofrecer también su código fuente bajo la misma licencia.
+
+Las versiones publicadas hasta la v0.3.1 siguen disponibles bajo la licencia MIT.
 
 ## 🤝 Contribuciones
 
