@@ -44,6 +44,33 @@ impl VideoFormat {
         f64::from(self.fps.0) / f64::from(self.fps.1)
     }
 
+    pub fn size(&self) -> (i32, i32) {
+        (self.width, self.height)
+    }
+
+    /// Cambia la resolución conservando los fps y el códec, o lo más parecido que haya.
+    pub fn with_size(&self, formats: &[Self], size: (i32, i32)) -> Option<Self> {
+        self.closest(formats.iter().filter(|f| f.size() == size))
+    }
+
+    /// Cambia los fps conservando la resolución y, si se puede, el códec.
+    pub fn with_rate(&self, formats: &[Self], fps: (i32, i32)) -> Option<Self> {
+        self.closest(
+            formats
+                .iter()
+                .filter(|f| f.size() == self.size() && f.fps == fps),
+        )
+    }
+
+    fn closest<'a>(&self, candidates: impl Iterator<Item = &'a Self>) -> Option<Self> {
+        candidates
+            .min_by_key(|f| {
+                let distance = ((f.rate() - self.rate()).abs() * 1000.0) as i64;
+                (distance, f.codec != self.codec)
+            })
+            .cloned()
+    }
+
     pub fn caps(&self) -> gst::Caps {
         let builder = match &self.codec {
             Codec::Jpeg => gst::Caps::builder("image/jpeg"),
@@ -105,16 +132,62 @@ impl VideoFormat {
 
 impl fmt::Display for VideoFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}x{} · ", self.width, self.height)?;
-        if self.fps.0 % self.fps.1 == 0 {
-            write!(f, "{} fps", self.fps.0 / self.fps.1)?;
-        } else {
-            write!(f, "{:.2} fps", self.rate())?;
+        let fps = rate_label(self.fps);
+        write!(
+            f,
+            "{}x{} · {fps} fps · {}",
+            self.width, self.height, self.codec
+        )
+    }
+}
+
+impl fmt::Display for Codec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Codec::Jpeg => write!(f, "MJPEG"),
+            Codec::Raw(format) => write!(f, "{format}"),
         }
-        match &self.codec {
-            Codec::Jpeg => write!(f, " · MJPEG"),
-            Codec::Raw(format) => write!(f, " · {format}"),
+    }
+}
+
+/// "60" o "59.94".
+pub fn rate_label((numerator, denominator): (i32, i32)) -> String {
+    if numerator % denominator == 0 {
+        (numerator / denominator).to_string()
+    } else {
+        format!("{:.2}", f64::from(numerator) / f64::from(denominator))
+    }
+}
+
+/// Opciones para elegir un formato por partes: cada lista depende de lo elegido en la anterior.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FormatMenu {
+    pub sizes: Vec<(i32, i32)>,
+    pub rates: Vec<(i32, i32)>,
+    pub codecs: Vec<Codec>,
+}
+
+impl FormatMenu {
+    pub fn new(formats: &[VideoFormat], current: &VideoFormat) -> Self {
+        let mut menu = Self::default();
+        for format in formats {
+            push_new(&mut menu.sizes, format.size());
+            if format.size() == current.size() {
+                push_new(&mut menu.rates, format.fps);
+                if format.fps == current.fps {
+                    push_new(&mut menu.codecs, format.codec.clone());
+                }
+            }
         }
+        menu.sizes
+            .sort_by_key(|&(w, h)| Reverse(i64::from(w) * i64::from(h)));
+        menu
+    }
+}
+
+fn push_new<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    if !list.contains(&item) {
+        list.push(item);
     }
 }
 
@@ -227,6 +300,31 @@ mod tests {
         let formats = parse("image/jpeg,width={720,640},height=480,framerate=60/1");
         let sizes: Vec<_> = formats.iter().map(|f| (f.width, f.height)).collect();
         assert_eq!(sizes, [(720, 480), (640, 480)]);
+    }
+
+    #[test]
+    fn choosing_by_parts_keeps_what_it_can() {
+        let formats = parse(
+            "image/jpeg,width=1920,height=1080,framerate={(fraction)60/1,(fraction)30/1};\
+             image/jpeg,width=1280,height=720,framerate={(fraction)60/1,(fraction)50/1,(fraction)30/1};\
+             video/x-raw,format=YUY2,width=1280,height=720,framerate={(fraction)30/1,(fraction)10/1};\
+             video/x-raw,format=YUY2,width=1920,height=1080,framerate=5/1",
+        );
+        let full_hd = formats[0].with_rate(&formats, (30, 1)).unwrap();
+        let menu = FormatMenu::new(&formats, &full_hd);
+        assert_eq!(menu.sizes, [(1920, 1080), (1280, 720)]);
+        assert_eq!(menu.rates, [(60, 1), (30, 1), (5, 1)]);
+        assert_eq!(menu.codecs, [Codec::Jpeg]);
+
+        // A 720p30 también hay YUY2, pero se mantiene MJPEG.
+        let hd = full_hd.with_size(&formats, (1280, 720)).unwrap();
+        assert_eq!((hd.fps, &hd.codec), ((30, 1), &Codec::Jpeg));
+        assert_eq!(FormatMenu::new(&formats, &hd).codecs.len(), 2);
+
+        // Sin el mismo códec o los mismos fps, se toma lo más cercano.
+        let slow = hd.with_rate(&formats, (10, 1)).unwrap();
+        assert_eq!(slow.codec, Codec::Raw("YUY2".into()));
+        assert_eq!(slow.with_size(&formats, (1920, 1080)).unwrap().fps, (5, 1));
     }
 
     #[test]

@@ -12,14 +12,20 @@ pub struct TestBackend;
 
 impl CaptureBackend for TestBackend {
     fn discover(&self) -> Result<Inventory> {
-        let formats = [(1920, 1080, 60), (1920, 1080, 30), (1280, 720, 60)]
-            .map(|(width, height, fps)| VideoFormat {
-                width,
-                height,
-                fps: (fps, 1),
-                codec: Codec::Raw("YUY2".into()),
-            })
-            .to_vec();
+        let formats = [
+            (1920, 1080, 60),
+            (1920, 1080, 30),
+            (1280, 720, 60),
+            (1280, 720, 50),
+            (1280, 720, 30),
+        ]
+        .map(|(width, height, fps)| VideoFormat {
+            width,
+            height,
+            fps: (fps, 1),
+            codec: Codec::Raw("YUY2".into()),
+        })
+        .to_vec();
 
         Ok(Inventory {
             video: vec![VideoDevice {

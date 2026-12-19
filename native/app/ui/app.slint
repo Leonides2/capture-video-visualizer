@@ -22,10 +22,14 @@ export component App inherits Window {
     in property <string> active-audio;
 
     in property <[string]> devices;
-    in property <[string]> formats;
+    in property <[string]> sizes;
+    in property <[string]> rates;
+    in property <[string]> codecs;
     in property <[string]> audio-inputs;
     in-out property <int> device-index: -1;
-    in-out property <int> format-index: -1;
+    in-out property <int> size-index: -1;
+    in-out property <int> rate-index: -1;
+    in-out property <int> codec-index: -1;
     in-out property <int> audio-index: 0;
 
     in-out property <float> volume: 100;
@@ -37,7 +41,9 @@ export component App inherits Window {
     property <bool> controls-visible: true;
 
     callback select-device(int);
-    callback select-format(int);
+    callback select-size(int);
+    callback select-rate(int);
+    callback select-codec(int);
     callback select-audio(int);
     callback set-volume(float);
     callback set-muted(bool);
@@ -49,7 +55,7 @@ export component App inherits Window {
     title: "Capture Video Visualizer";
     preferred-width: 1100px;
     preferred-height: 720px;
-    min-width: 720px;
+    min-width: max(720px, controls.min-width);
     min-height: 420px;
     background: black;
 
@@ -182,12 +188,33 @@ export component App inherits Window {
                     }
                 }
                 Field {
-                    label: "Formato";
-                    horizontal-stretch: 2;
+                    label: "Resolución";
+                    horizontal-stretch: 1;
                     ComboBox {
-                        model: root.formats;
-                        current-index <=> root.format-index;
-                        selected => { root.select-format(self.current-index); }
+                        min-width: 120px;
+                        model: root.sizes;
+                        current-index <=> root.size-index;
+                        selected => { root.select-size(self.current-index); }
+                    }
+                }
+                Field {
+                    label: "FPS";
+                    horizontal-stretch: 1;
+                    ComboBox {
+                        min-width: 80px;
+                        model: root.rates;
+                        current-index <=> root.rate-index;
+                        selected => { root.select-rate(self.current-index); }
+                    }
+                }
+                Field {
+                    label: "Formato";
+                    horizontal-stretch: 1;
+                    ComboBox {
+                        min-width: 95px;
+                        model: root.codecs;
+                        current-index <=> root.codec-index;
+                        selected => { root.select-codec(self.current-index); }
                     }
                 }
                 Field {

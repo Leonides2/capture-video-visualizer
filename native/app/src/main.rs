@@ -6,8 +6,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use capture_core::{
-    AudioChoice, CaptureBackend, Command, Engine, Event, FrameStats, State, Status, SystemBackend,
-    TestBackend,
+    AudioChoice, CaptureBackend, Command, Engine, Event, FormatMenu, FrameStats, State, Status,
+    SystemBackend, TestBackend, VideoFormat, rate_label,
 };
 use slint::{ComponentHandle, ModelRc, RenderingState, SharedString, Timer, VecModel};
 
@@ -168,12 +168,32 @@ fn connect(app: &App, engine: &Rc<Engine>) {
             }
         }
     });
-    app.on_select_format({
+    app.on_select_size({
         let engine = engine.clone();
         move |index| {
-            if let Some(format) = with_state(|s| s.device()?.formats.get(index as usize).cloned()) {
-                engine.send(Command::SelectFormat(format));
-            }
+            select_format(&engine, |formats, menu, current| {
+                current.with_size(formats, *menu.sizes.get(index as usize)?)
+            });
+        }
+    });
+    app.on_select_rate({
+        let engine = engine.clone();
+        move |index| {
+            select_format(&engine, |formats, menu, current| {
+                current.with_rate(formats, *menu.rates.get(index as usize)?)
+            });
+        }
+    });
+    app.on_select_codec({
+        let engine = engine.clone();
+        move |index| {
+            select_format(&engine, |_, menu, current| {
+                let codec = menu.codecs.get(index as usize)?.clone();
+                Some(VideoFormat {
+                    codec,
+                    ..current.clone()
+                })
+            });
         }
     });
     app.on_select_audio({
@@ -204,6 +224,28 @@ fn connect(app: &App, engine: &Rc<Engine>) {
     });
 }
 
+fn format_menu(state: &State) -> FormatMenu {
+    match (state.device(), &state.format) {
+        (Some(device), Some(current)) => FormatMenu::new(&device.formats, current),
+        _ => FormatMenu::default(),
+    }
+}
+
+fn select_format(
+    engine: &Engine,
+    choose: impl FnOnce(&[VideoFormat], &FormatMenu, &VideoFormat) -> Option<VideoFormat>,
+) {
+    let format = with_state(|state| {
+        let current = state.format.as_ref()?;
+        let format = choose(&state.device()?.formats, &format_menu(state), current)?;
+        // Elegir lo que ya está activo no debe cortar el video.
+        (format != *current).then_some(format)
+    });
+    if let Some(format) = format {
+        engine.send(Command::SelectFormat(format));
+    }
+}
+
 fn with_state<T>(read: impl FnOnce(&State) -> Option<T>) -> Option<T> {
     STATE.with_borrow(|state| state.as_ref().and_then(read))
 }
@@ -224,8 +266,6 @@ fn apply(app: &App, event: Event) {
     };
 
     let devices = &state.inventory.video;
-    let device = state.device();
-    let formats = device.map(|d| d.formats.as_slice()).unwrap_or_default();
 
     // Reemplazar una lista cierra su menú abierto, así que solo se hace si cambió.
     let names = |s: &State| {
@@ -248,13 +288,16 @@ fn apply(app: &App, event: Event) {
     if previous.as_ref().map(audio_names) != Some(audio_names(&state)) {
         app.set_audio_inputs(model(audio_names(&state)));
     }
-    if previous
-        .as_ref()
-        .and_then(|s| s.device())
-        .map(|d| d.formats.as_slice())
-        != Some(formats)
-    {
-        app.set_formats(model(formats.iter().map(ToString::to_string)));
+    let menu = format_menu(&state);
+    let previous_menu = previous.as_ref().map(format_menu).unwrap_or_default();
+    if previous_menu.sizes != menu.sizes {
+        app.set_sizes(model(menu.sizes.iter().map(|(w, h)| format!("{w}x{h}"))));
+    }
+    if previous_menu.rates != menu.rates {
+        app.set_rates(model(menu.rates.iter().map(|&rate| rate_label(rate))));
+    }
+    if previous_menu.codecs != menu.codecs {
+        app.set_codecs(model(menu.codecs.iter().map(ToString::to_string)));
     }
 
     let index = |position: Option<usize>| position.map_or(-1, |i| i as i32);
@@ -263,10 +306,21 @@ fn apply(app: &App, event: Event) {
             .iter()
             .position(|d| Some(&d.id) == state.device_id.as_ref()),
     ));
-    app.set_format_index(index(
-        formats
+    let format = state.format.as_ref();
+    app.set_size_index(index(
+        menu.sizes
             .iter()
-            .position(|f| Some(f) == state.format.as_ref()),
+            .position(|s| format.is_some_and(|f| f.size() == *s)),
+    ));
+    app.set_rate_index(index(
+        menu.rates
+            .iter()
+            .position(|r| format.is_some_and(|f| f.fps == *r)),
+    ));
+    app.set_codec_index(index(
+        menu.codecs
+            .iter()
+            .position(|c| format.is_some_and(|f| f.codec == *c)),
     ));
     app.set_audio_index(match &state.audio {
         AudioChoice::Paired => 0,
