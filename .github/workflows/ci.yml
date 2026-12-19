@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio \
+            libfontconfig-dev libxkbcommon-dev libegl-dev libgl-dev pulseaudio
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Pruebas
+        run: |
+          # El motor reproduce audio: hace falta una salida, aunque sea virtual.
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
+          cargo test -p capture-core --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-video-visualizer-linux-x86_64
+          path: target/release/capture-video-visualizer
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      GSTREAMER_VERSION: 1.26.10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: GStreamer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GSTREAMER_VERSION/msvc"
+          foreach ($package in 'gstreamer-1.0-msvc-x86_64', 'gstreamer-1.0-devel-msvc-x86_64') {
+            $msi = "$env:RUNNER_TEMP\$package.msi"
+            curl.exe -fsSL --retry 3 "$base/$package-$env:GSTREAMER_VERSION.msi" -o $msi
+            if ($LASTEXITCODE -ne 0) { throw "No se pudo descargar $package" }
+            $install = Start-Process msiexec -Wait -PassThru -ArgumentList `
+              '/i', $msi, '/qn', 'INSTALLLEVEL=1000', 'INSTALLDIR=C:\gstreamer'
+            if ($install.ExitCode -ne 0) { throw "msiexec terminó con $($install.ExitCode)" }
+          }
+          $root = 'C:\gstreamer\1.0\msvc_x86_64'
+          if (-not (Test-Path "$root\lib\pkgconfig\gstreamer-1.0.pc")) { throw "GStreamer no está en $root" }
+          "$root\bin" >> $env:GITHUB_PATH
+          "PKG_CONFIG=$root\bin\pkg-config.exe" >> $env:GITHUB_ENV
+          "PKG_CONFIG_PATH=$root\lib\pkgconfig" >> $env:GITHUB_ENV
+      - run: cargo build --release --locked
+      - name: El ejecutable arranca
+        shell: pwsh
+        run: |
+          $app = Start-Process target\release\capture-video-visualizer.exe -ArgumentList '--help' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "Terminó con $($app.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capture-video-visualizer-windows-x86_64
+          path: target/release/capture-video-visualizer.exe
+          if-no-files-found: error
