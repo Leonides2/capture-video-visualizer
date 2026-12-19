@@ -1,308 +1,84 @@
-# 🎥 Capture Video Visualizer
+<p align="center"><img src="assets/icons/256.png" alt="" width="160"></p>
 
-Un visualizador de video ligero y rápido para capturadoras de video, cámaras web y dispositivos de captura HDMI. Alternativa minimalista a OBS para cuando solo necesitas ver el video de tu capturadora.
+# Capture Video Visualizer
 
-![Tauri](https://img.shields.io/badge/Tauri-2.0-blue)
-![React](https://img.shields.io/badge/React-19.1-61dafb)
-![TailwindCSS](https://img.shields.io/badge/TailwindCSS-4.1-38bdf8)
+Visor ligero de capturadoras de video y cámaras, para cuando solo necesitas ver la señal y no todo OBS. Es una app nativa: Rust, [GStreamer](https://gstreamer.freedesktop.org/) para video y audio, y [Slint](https://slint.dev/) para la interfaz.
 
-> [!NOTE]
-> En [`native/`](native/README.md) hay un prototipo completamente nativo (Rust, GStreamer y Slint) que busca reemplazar a la versión con Tauri y React descrita aquí.
+## Compilar y ejecutar
 
-## ✨ Características
+Necesitas [Rust](https://rustup.rs/) y GStreamer 1.24 o posterior con los plugins *base*, *good* y *bad*.
 
-- 🎮 **Visualización en tiempo real** de capturadoras de video y cámaras
-- 🎛️ **Controles de zoom** (50% - 200%)
-- 📐 **Modos de ajuste**: Ajustar, Llenar, Estirar
-- 🔊 **Control de audio** con volumen y mute
-- 🖥️ **Pantalla completa**
-- ⚡ **Latencia ultra baja** - Acceso directo al stream sin procesamiento
-- 🪶 **Ligero** - No requiere OBS en segundo plano
-- 🎯 **Detección inteligente** de máxima resolución disponible
-
-## 🎯 Casos de Uso
-
-- Monitoreo de consolas de videojuegos (PS5, Xbox, Switch)
-- Vista previa de cámaras HDMI
-- Testing de equipos de captura
-- Visualización de segunda PC
-- Alternativa ligera a OBS para solo visualización
-
-## 🚀 Inicio Rápido
-
-### Prerrequisitos
-
-- [Node.js](https://nodejs.org/) (v18 o superior)
-- [Bun](https://bun.sh/) o npm
-- [Rust](https://www.rust-lang.org/) (para compilar Tauri)
-
-### Instalación
+**Fedora**
 
 ```bash
-# Clonar el repositorio
-git clone https://github.com/tu-usuario/capture-video-visualizer.git
-cd capture-video-visualizer
-
-# Instalar dependencias
-bun install
-# o con npm
-npm install
-
-# Ejecutar en modo desarrollo
-bun run tauri dev
-# o con npm
-npm run tauri dev
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-good gstreamer1-plugins-bad-free \
+  fontconfig-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel
 ```
 
-## 📦 Compilar para Windows
-
-### Compilación de Producción
+**Windows (sin probar todavía)**: instala los paquetes *runtime* y *devel* MSVC de [GStreamer](https://gstreamer.freedesktop.org/download/) y añade su carpeta `bin` al `PATH`.
 
 ```bash
-# Compilar la aplicación
-bun run tauri build
-# o con npm
-npm run tauri build
+cargo run --release                    # abre la primera capturadora con audio
+cargo run --release -- --list          # dispositivos, formatos y audio emparejado
+cargo run --release -- --test-source   # señal de prueba, sin hardware
+cargo run --release -- --size 1280x720 --bench 10   # métricas durante 10 s
+cargo test
 ```
 
-El ejecutable se generará en:
-```
-src-tauri/target/release/capture-video-visualizer.exe
-```
+### Instalar en Linux
 
-El instalador se generará en:
-```
-src-tauri/target/release/bundle/msi/capture-video-visualizer_0.1.0_x64_en-US.msi
-src-tauri/target/release/bundle/nsis/capture-video-visualizer_0.1.0_x64-setup.exe
+```bash
+./packaging/linux/install.sh
 ```
 
-### Opciones de Distribución
+Añade la app al menú con su icono, en `~/.local`. En Wayland el icono de la ventana solo aparece con la app instalada.
 
-**Instalador MSI** (Recomendado para empresas):
-```
-src-tauri/target/release/bundle/msi/
-```
+### Teclas
 
-**Instalador NSIS** (Recomendado para usuarios finales):
-```
-src-tauri/target/release/bundle/nsis/
-```
+`F11` o `F` pantalla completa, `Esc` salir de ella, `M` silenciar, rueda del ratón para el zoom.
 
-**Ejecutable Portable**:
-```
-src-tauri/target/release/capture-video-visualizer.exe
-```
+## Cómo está organizado
 
-## 🎮 Cómo Usar
+| Parte | Responsabilidad |
+|---|---|
+| `core/` | Motor de captura, sin dependencia de la interfaz |
+| `core/src/backend.rs` | `CaptureBackend`: punto de extensión para hardware que necesite otra API |
+| `core/src/system.rs` | Dispositivos reales: V4L2, Media Foundation o AVFoundation según el sistema |
+| `core/src/engine.rs` | Hilo que posee el pipeline y el estado |
+| `app/src/video/gl.rs` | Video en la GPU, sin copias (Linux) |
+| `app/src/video/software.rs` | Video a través de memoria de CPU (Windows, macOS y `--software`) |
+| `app/ui/` | Interfaz e iconos de los botones |
+| `assets/icons/` | Logo de la app (PNG, ICO e ICNS) |
+| `packaging/linux/` | Entrada del menú e instalador |
 
-1. **Iniciar la aplicación**
-2. **Permitir permisos** de cámara y micrófono cuando se solicite
-3. **Hacer clic en el menú** (≡) en la esquina superior izquierda
-4. **Seleccionar tu dispositivo** de video (capturadora, cámara, etc.)
-5. **Ajustar controles** según necesites:
-   - **Zoom**: Ampliar/reducir el video
-   - **Modo de Ajuste**: Cómo se adapta el video a la pantalla
-   - **Volumen**: Controlar el audio
-   - **Pantalla Completa**: Maximizar la visualización
+El motor es el único que modifica el estado. La interfaz envía comandos (`Command`) y se redibuja con el estado que recibe (`Event::State`), así que no puede mostrar algo distinto de lo que ocurre.
 
-## 🛠️ Tecnologías Utilizadas
+Video y audio van en el mismo pipeline y comparten reloj. **Sincronizar A/V** retrasa el video lo necesario para que coincida con el audio; desactivado, cada frame se muestra en cuanto llega.
 
-- **[Tauri](https://tauri.app/)** - Framework para aplicaciones de escritorio
-- **[React](https://react.dev/)** - Biblioteca de UI
-- **[Vite](https://vitejs.dev/)** - Build tool y dev server
-- **[TailwindCSS](https://tailwindcss.com/)** - Framework de CSS
-- **[WebRTC getUserMedia API](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)** - Captura de video/audio
+En Linux el audio se empareja por puerto USB. En los demás sistemas se empareja por nombre, y puede elegirse a mano. Si el aparato no tiene audio, no se abre ningún micrófono.
 
-## 📁 Estructura del Proyecto
+## Mediciones
 
-```
-capture-video-visualizer/
-├── src/
-│   ├── config/constants.js     # URLs, límites de zoom, modos de ajuste, mensajes
-│   ├── lib/queryClient.js      # Configuración de TanStack Query
-│   ├── models/                 # Modelos y helpers de dominio (CaptureFormat)
-│   ├── services/               # Acceso a Rust (invoke) y a WebRTC (audio)
-│   │   ├── cameraService.js
-│   │   └── audioService.js
-│   ├── queries/cameraQueries.js # Query keys y queryOptions (dispositivos, formatos)
-│   ├── stores/                 # Estado global con Zustand
-│   │   ├── sessionStore.js     # Dispositivo/formato activo, errores
-│   │   ├── viewStore.js        # Zoom y modo de ajuste
-│   │   └── audioStore.js       # Volumen y mute
-│   ├── hooks/                  # Lógica reutilizable
-│   │   ├── useCaptureSession.js # Seleccionar, cambiar formato, reconectar, apagar
-│   │   ├── useAutoConnect.js
-│   │   ├── useCameraFormats.js
-│   │   ├── useDeviceAudio.js
-│   │   └── useFullscreen.js
-│   ├── components/
-│   │   ├── ui/                 # Primitivas: Button, Slider, Divider, iconos
-│   │   ├── devices/            # Botón y menú de dispositivos
-│   │   ├── session/            # Apagar / Reconectar
-│   │   ├── player/             # VideoStage (MJPEG) y AudioOutput
-│   │   └── controls/           # Barra de controles y cada control
-│   ├── App.jsx                 # Composición de la pantalla
-│   └── main.jsx                # Punto de entrada (QueryClientProvider)
-├── src-tauri/                  # Backend de Tauri (Rust)
-│   ├── src/
-│   │   ├── lib.rs              # Comandos Tauri (async, sin bloquear la UI)
-│   │   ├── stream_server.rs    # Servidor MJPEG (axum) que entrega siempre el último frame
-│   │   └── camera/
-│   │       ├── mod.rs          # Dispositivos, formatos e hilo de captura (nokhwa)
-│   │       ├── encoder.rs      # MJPEG passthrough / YUYV·NV12 -> JPEG
-│   │       └── stats.rs        # Métricas (evento capture-stats)
-│   ├── tauri.conf.json
-│   └── Cargo.toml
-├── public/
-├── package.json
-└── vite.config.js              # Alias "@" -> src
-```
+Fedora 45, AMD Picasso, capturadora MacroSilicon MS2109 (534d:2109), MJPEG. La latencia va desde la marca de tiempo del driver hasta que se dibuja el frame; no incluye la de la capturadora ni la del monitor.
 
-**Flujo de datos:** los componentes no llaman a `invoke` directamente. Leen el estado de los stores (Zustand) y de la caché de TanStack Query, y ejecutan acciones mediante `useCaptureSession`, que usa los `services`.
+| Formato | Sincronizado | Sin sincronizar |
+|---|---|---|
+| 1280x720 a 60 fps | 60 fps, ~65 ms | 58-60 fps, ~30 ms |
+| 1920x1080 a 60 fps | 30 fps, ~60 ms | 15-27 fps, ~39 ms |
 
-## 🎓 Conceptos Técnicos (Para Desarrolladores)
+A 1080p60 esta capturadora entrega los frames de dos en dos, también al leerla con `v4l2-ctl`, y solo uno de cada pareja llega a verse. Para juegos conviene 720p60.
 
-### Cómo Funciona la Captura de Video en el Navegador
+## Pendiente
 
-#### **1. WebRTC getUserMedia API**
-```javascript
-navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-```
-- API estándar del navegador para acceder a cámaras y micrófonos
-- Funciona en Chrome, Firefox, Edge, Safari
-- Requiere permisos del usuario (por seguridad)
+- Probar y empaquetar en Windows (incluir las DLL de GStreamer).
+- Detectar automáticamente cuándo se conecta o desconecta un dispositivo.
+- Recordar el último dispositivo, formato y volumen.
 
-#### **2. MediaStream**
-```javascript
-const stream = await getUserMedia({ video: {...} });
-videoElement.srcObject = stream;
-```
-- Objeto que contiene pistas (tracks) de video y audio
-- Se asigna directamente al elemento `<video>`
-- Reproducción en tiempo real sin buffering
-
-#### **3. Detección de Dispositivos**
-```javascript
-const devices = await navigator.mediaDevices.enumerateDevices();
-const videoDevices = devices.filter(d => d.kind === 'videoinput');
-```
-- Lista todos los dispositivos de entrada disponibles
-- Filtra por tipo: `videoinput`, `audioinput`, `audiooutput`
-
-#### **4. Consulta de Capacidades**
-```javascript
-const capabilities = videoTrack.getCapabilities();
-// Retorna: { width: { min, max }, height: { min, max }, frameRate: { min, max } }
-```
-- Obtiene las capacidades reales del dispositivo
-- Permite solicitar la máxima resolución disponible
-
-#### **5. Restricciones (Constraints)**
-```javascript
-{
-  video: {
-    deviceId: { exact: 'device-id' },
-    width: { ideal: 1920 },      // Valor preferido
-    height: { ideal: 1080 },
-    frameRate: { ideal: 60 }
-  }
-}
-```
-- **`ideal`**: El navegador intenta cumplirlo, pero no falla si no puede
-- **`exact`**: Debe cumplirse exactamente, falla si no es posible
-- **`min/max`**: Rangos aceptables
-
-#### **6. Sistema de Fallback Implementado**
-```javascript
-// Intento 1: Máxima resolución detectada con exact
-{ width: { exact: 1920 }, height: { exact: 1080 } }
-
-// Intento 2: Valores ideales (si falla el anterior)
-{ width: { ideal: 1920 }, height: { ideal: 1080 } }
-
-// Intento 3: Automático (sin restricciones)
-{ video: true }
-```
-
-### Diferencias con OBS
-
-| Aspecto | Esta App (WebRTC) | OBS (DirectShow) |
-|---------|-------------------|------------------|
-| **API** | WebRTC getUserMedia | DirectShow (Windows) |
-| **Acceso** | A través del navegador | Directo al driver |
-| **Control** | Limitado por el navegador | Total sobre el dispositivo |
-| **Configuración** | Resolución, FPS | Resolución, FPS, brillo, contraste, etc. |
-| **Plataforma** | Multiplataforma | Específico por OS |
-| **Complejidad** | Baja (JavaScript) | Alta (C++/Rust nativo) |
-
-### Por Qué WebRTC Puede Tener Limitaciones
-
-1. **Capa de Abstracción**: El navegador actúa como intermediario
-2. **Seguridad**: Restricciones por privacidad del usuario
-3. **Estandarización**: Debe funcionar igual en todos los navegadores
-4. **Drivers**: Depende de cómo el driver expone las capacidades
-
-## 🔧 Configuración Avanzada
-
-### Cambiar Resolución Predeterminada
-
-Edita `src/hooks/useVideoDevices.js`:
-
-```javascript
-// Línea ~79-81
-width: maxResolution ? { exact: maxResolution.width } : { ideal: 1920 },
-height: maxResolution ? { exact: maxResolution.height } : { ideal: 1080 },
-frameRate: maxResolution ? { ideal: maxResolution.frameRate } : { ideal: 60 }
-```
-
-### Personalizar Controles
-
-Los componentes están en `src/components/` y son fácilmente modificables.
-
-## 🐛 Troubleshooting
-
-### No aparecen dispositivos
-- Verifica que hayas permitido acceso a cámara/micrófono
-- Revisa la configuración de privacidad de Windows
-
-### Video borroso
-- Abre la consola (F12) y verifica la resolución obtenida
-- Tu capturadora puede no soportar alta resolución
-- Prueba diferentes modos de ajuste
-
-### Sin audio
-- Verifica que el volumen no esté en 0%
-- Asegúrate de que no esté en mute
-- Algunas capturadoras tienen audio separado
-
-### Error al compilar
-- Asegúrate de tener Rust instalado: `rustc --version`
-- Actualiza las dependencias: `bun install`
-- Limpia y recompila: `bun run tauri build --clean`
-
-## 📝 Licencia
+## Licencia
 
 [GPL-3.0-or-later](LICENSE). Puedes usar, modificar y distribuir la aplicación; si la distribuyes, modificada o no, debes ofrecer también su código fuente bajo la misma licencia.
 
-Las versiones publicadas hasta la v0.3.1 siguen disponibles bajo la licencia MIT.
+Las versiones publicadas hasta la v0.3.1, hechas con Tauri y React, siguen disponibles bajo la licencia MIT.
 
-## 🤝 Contribuciones
-
-Las contribuciones son bienvenidas. Por favor:
-1. Fork el proyecto
-2. Crea una rama para tu feature (`git checkout -b feature/AmazingFeature`)
-3. Commit tus cambios (`git commit -m 'Add some AmazingFeature'`)
-4. Push a la rama (`git push origin feature/AmazingFeature`)
-5. Abre un Pull Request
-
-## 👨‍💻 Autor
-
-Desarrollado con ❤️ usando Tauri + React
-
----
-
-**Nota**: Esta aplicación usa WebRTC para acceso a dispositivos de video. Para control avanzado similar a OBS (brillo, contraste, etc.), se requeriría implementar plugins nativos con DirectShow (Windows), AVFoundation (macOS) o V4L2 (Linux).
-
-
-> [!IMPORTANT]
-> Es proyecto fue creado usando vibecoding. Tiene mucho potencial de mejora y solo fue creado como herramienta rapida para visualizar un capturadora de video.
+Los iconos de los botones son de [Material Symbols](https://fonts.google.com/icons) (Apache-2.0). `app/src/video/gl.rs` adapta un ejemplo de Slint (MIT).

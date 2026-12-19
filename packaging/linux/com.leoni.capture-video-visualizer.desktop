@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Capture Video Visualizer
+Comment=Visor de capturadoras de video y cámaras
+Exec=capture-video-visualizer
+Icon=com.leoni.capture-video-visualizer
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=capturadora;hdmi;cámara;consola;
