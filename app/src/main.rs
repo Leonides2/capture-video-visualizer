@@ -77,6 +77,8 @@ fn main() -> Result<()> {
         println!("{HELP}");
         return Ok(());
     };
+    #[cfg(windows)]
+    use_bundled_gstreamer();
     gst::init().context("No se pudo iniciar GStreamer")?;
     let backend: Box<dyn CaptureBackend> = if options.test_source {
         Box::new(TestBackend)
@@ -178,6 +180,37 @@ fn save(settings: &RefCell<Option<Settings>>) {
         with_state(State::preferences),
     ) {
         settings.save(current);
+    }
+}
+
+/// La versión para descargar trae sus propios plugins en una carpeta junto al .exe. Sin ella se
+/// usa el GStreamer instalado.
+#[cfg(windows)]
+fn use_bundled_gstreamer() {
+    let Some(plugins) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("gstreamer-1.0")))
+        .filter(|plugins| plugins.is_dir())
+    else {
+        return;
+    };
+    let mut variables = vec![
+        ("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.into_os_string()),
+        // Los de otra versión instalada en el equipo no son compatibles.
+        ("GST_PLUGIN_PATH_1_0", "".into()),
+        // Sin gst-plugin-scanner, los plugins se examinan en este mismo proceso.
+        ("GST_REGISTRY_FORK", "no".into()),
+    ];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        // Registro propio, para no mezclarlo con el de un GStreamer instalado.
+        let folder = std::path::Path::new(&local).join("capture-video-visualizer");
+        if std::fs::create_dir_all(&folder).is_ok() {
+            variables.push(("GST_REGISTRY_1_0", folder.join("gstreamer.bin").into()));
+        }
+    }
+    for (name, value) in variables {
+        // SAFETY: es lo primero que hace el programa; no hay otros hilos.
+        unsafe { std::env::set_var(name, value) };
     }
 }
 
