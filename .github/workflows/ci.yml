@@ -36,7 +36,7 @@ jobs:
         run: |
           # El motor reproduce audio: hace falta una salida, aunque sea virtual.
           pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
-          cargo test -p capture-core --locked
+          cargo test --workspace --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:

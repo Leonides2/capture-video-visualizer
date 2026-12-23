@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod settings;
 mod video;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
@@ -10,6 +11,8 @@ use capture_core::{
     SystemBackend, TestBackend, VideoFormat, rate_label,
 };
 use slint::{ComponentHandle, ModelRc, RenderingState, SharedString, Timer, VecModel};
+
+use settings::Settings;
 
 slint::include_modules!();
 
@@ -95,6 +98,15 @@ fn main() -> Result<()> {
     // Wayland busca el icono en el archivo .desktop con este mismo nombre.
     slint::set_xdg_app_id(APP_ID)?;
 
+    // Las pruebas y mediciones no usan ni cambian lo guardado.
+    let settings = if options.test_source || options.bench.is_some() {
+        None
+    } else {
+        Settings::open()
+    };
+    let saved = settings.as_ref().and_then(Settings::saved);
+    let settings = Rc::new(RefCell::new(settings));
+
     let app = App::new()?;
     app.set_message("Buscando dispositivos…".into());
     app.set_show_stats(options.bench.is_some());
@@ -122,7 +134,7 @@ fn main() -> Result<()> {
         let (weak, engine) = (app.as_weak(), engine.clone());
         move |phase, api| match phase {
             RenderingState::RenderingSetup => match frames.setup(api) {
-                Ok(()) => engine.send(Command::AutoStart(options.size)),
+                Ok(()) => engine.send(Command::AutoStart(saved.clone(), options.size)),
                 Err(error) => eprintln!("{error:#}"),
             },
             RenderingState::BeforeRendering => {
@@ -149,8 +161,24 @@ fn main() -> Result<()> {
             },
         );
     }
+    // Cada segundo como mucho: arrastrar el volumen cambia el estado sin parar.
+    let autosave = Timer::default();
+    autosave.start(slint::TimerMode::Repeated, Duration::from_secs(1), {
+        let settings = settings.clone();
+        move || save(&settings)
+    });
     app.run()?;
+    save(&settings);
     Ok(())
+}
+
+fn save(settings: &RefCell<Option<Settings>>) {
+    if let (Some(settings), Some(current)) = (
+        settings.borrow_mut().as_mut(),
+        with_state(State::preferences),
+    ) {
+        settings.save(current);
+    }
 }
 
 /// Las acciones solo envían comandos; la UI cambia cuando el motor publica el nuevo estado.
@@ -345,7 +373,14 @@ fn apply(app: &App, event: Event) {
     app.set_message(match &state.status {
         Status::Starting => "Abriendo el dispositivo…".into(),
         Status::Failed(reason) => SharedString::from(reason),
-        _ if devices.is_empty() => "No se encontraron dispositivos de video".into(),
+        Status::Disconnected => format!(
+            "«{}» no está conectado. Se abrirá en cuanto lo conectes.",
+            state.device_name.as_deref().unwrap_or("El dispositivo")
+        )
+        .into(),
+        _ if devices.is_empty() => {
+            "No hay dispositivos de video. Conecta uno y se abrirá solo.".into()
+        }
         _ => "Selecciona un dispositivo de video".into(),
     });
     STATE.set(Some(state));
