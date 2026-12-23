@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use gst::prelude::*;
 
 use crate::{
-    backend::{AudioInput, CaptureBackend, Inventory, SourceFactory, VideoDevice},
+    backend::{AudioInput, CaptureBackend, Inventory, OnChange, SourceFactory, VideoDevice, Watch},
     format::VideoFormat,
 };
 
@@ -78,6 +78,49 @@ impl CaptureBackend for SystemBackend {
             video,
             audio: audio_devices.into_iter().map(|(input, _)| input).collect(),
         })
+    }
+
+    fn watch(&self, changed: OnChange) -> Option<Watch> {
+        // Cada proveedor va por separado: si uno no sabe vigilar, el otro sigue sirviendo.
+        let watched: Vec<_> = [PROVIDERS.0, PROVIDERS.1]
+            .into_iter()
+            .filter_map(|name| Watched::start(name, changed.clone()))
+            .collect();
+        (!watched.is_empty()).then(|| Box::new(watched) as Watch)
+    }
+}
+
+/// Proveedor que avisa de los cambios.
+struct Watched(gst::DeviceProvider);
+
+impl Watched {
+    fn start(name: &str, changed: OnChange) -> Option<Self> {
+        let factory = gst::DeviceProviderFactory::find(name)?
+            .load()
+            .ok()?
+            .downcast::<gst::DeviceProviderFactory>()
+            .ok()?;
+        // Instancia propia: la compartida, una vez iniciada, respondería a `discover` con su
+        // lista guardada, y «Actualizar» dejaría de consultar el hardware.
+        let provider = gst::glib::Object::with_type(factory.device_provider_type())
+            .downcast::<gst::DeviceProvider>()
+            .ok()?;
+        provider.bus().set_sync_handler(move |_, message| {
+            use gst::MessageView::{DeviceAdded, DeviceRemoved};
+            if let DeviceAdded(_) | DeviceRemoved(_) = message.view() {
+                changed();
+            }
+            gst::BusSyncReply::Drop
+        });
+        provider.start().ok()?;
+        Some(Self(provider))
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.0.stop();
+        self.0.bus().unset_sync_handler();
     }
 }
 

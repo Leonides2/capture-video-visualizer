@@ -36,7 +36,7 @@ jobs:
         run: |
           # El motor reproduce audio: hace falta una salida, aunque sea virtual.
           pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
-          cargo test -p capture-core --locked
+          cargo test --workspace --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:
@@ -72,13 +72,36 @@ jobs:
           "PKG_CONFIG=$root\bin\pkg-config.exe" >> $env:GITHUB_ENV
           "PKG_CONFIG_PATH=$root\lib\pkgconfig" >> $env:GITHUB_ENV
       - run: cargo build --release --locked
-      - name: El ejecutable arranca
+      - name: Reunir la app con GStreamer
+        shell: pwsh
+        run: packaging\windows\bundle.ps1 -GStreamer C:\gstreamer\1.0\msvc_x86_64 -Output dist
+      - name: Funciona sin GStreamer instalado
         shell: pwsh
         run: |
-          $app = Start-Process target\release\capture-video-visualizer.exe -ArgumentList '--help' -Wait -PassThru
+          $ErrorActionPreference = 'Stop'
+          Copy-Item C:\gstreamer\1.0\msvc_x86_64\bin\gst-inspect-1.0.exe $env:RUNNER_TEMP
+          Rename-Item C:\gstreamer gstreamer-oculto
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Get-ChildItem env:GST* | Remove-Item
+
+          # Consulta de verdad los proveedores de video y audio de Windows.
+          $app = Start-Process dist\capture-video-visualizer.exe -ArgumentList '--list' -Wait -PassThru `
+            -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+          Get-Content out.txt, err.txt
           if ($app.ExitCode -ne 0) { throw "Terminó con $($app.ExitCode)" }
+
+          # Cada elemento que crea el motor tiene su plugin y todas sus DLL.
+          Copy-Item -Recurse dist prueba
+          Copy-Item "$env:RUNNER_TEMP\gst-inspect-1.0.exe" prueba
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$PWD\prueba\gstreamer-1.0"
+          $env:GST_REGISTRY_1_0 = "$env:RUNNER_TEMP\registro.bin"
+          foreach ($name in 'capsfilter', 'queue', 'appsink', 'videoconvert', 'jpegdec', 'audioconvert',
+              'audioresample', 'volume', 'mfvideosrc', 'wasapi2src', 'wasapi2sink', 'videotestsrc', 'audiotestsrc') {
+            & prueba\gst-inspect-1.0.exe --exists $name
+            if ($LASTEXITCODE -ne 0) { throw "Falta $name" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: capture-video-visualizer-windows-x86_64
-          path: target/release/capture-video-visualizer.exe
+          path: dist
           if-no-files-found: error

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod settings;
 mod video;
 
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
@@ -10,6 +11,8 @@ use capture_core::{
     SystemBackend, TestBackend, VideoFormat, rate_label,
 };
 use slint::{ComponentHandle, ModelRc, RenderingState, SharedString, Timer, VecModel};
+
+use settings::Settings;
 
 slint::include_modules!();
 
@@ -74,6 +77,8 @@ fn main() -> Result<()> {
         println!("{HELP}");
         return Ok(());
     };
+    #[cfg(windows)]
+    use_bundled_gstreamer();
     gst::init().context("No se pudo iniciar GStreamer")?;
     let backend: Box<dyn CaptureBackend> = if options.test_source {
         Box::new(TestBackend)
@@ -94,6 +99,15 @@ fn main() -> Result<()> {
     selector.select()?;
     // Wayland busca el icono en el archivo .desktop con este mismo nombre.
     slint::set_xdg_app_id(APP_ID)?;
+
+    // Las pruebas y mediciones no usan ni cambian lo guardado.
+    let settings = if options.test_source || options.bench.is_some() {
+        None
+    } else {
+        Settings::open()
+    };
+    let saved = settings.as_ref().and_then(Settings::saved);
+    let settings = Rc::new(RefCell::new(settings));
 
     let app = App::new()?;
     app.set_message("Buscando dispositivos…".into());
@@ -122,7 +136,7 @@ fn main() -> Result<()> {
         let (weak, engine) = (app.as_weak(), engine.clone());
         move |phase, api| match phase {
             RenderingState::RenderingSetup => match frames.setup(api) {
-                Ok(()) => engine.send(Command::AutoStart(options.size)),
+                Ok(()) => engine.send(Command::AutoStart(saved.clone(), options.size)),
                 Err(error) => eprintln!("{error:#}"),
             },
             RenderingState::BeforeRendering => {
@@ -149,8 +163,55 @@ fn main() -> Result<()> {
             },
         );
     }
+    // Cada segundo como mucho: arrastrar el volumen cambia el estado sin parar.
+    let autosave = Timer::default();
+    autosave.start(slint::TimerMode::Repeated, Duration::from_secs(1), {
+        let settings = settings.clone();
+        move || save(&settings)
+    });
     app.run()?;
+    save(&settings);
     Ok(())
+}
+
+fn save(settings: &RefCell<Option<Settings>>) {
+    if let (Some(settings), Some(current)) = (
+        settings.borrow_mut().as_mut(),
+        with_state(State::preferences),
+    ) {
+        settings.save(current);
+    }
+}
+
+/// La versión para descargar trae sus propios plugins en una carpeta junto al .exe. Sin ella se
+/// usa el GStreamer instalado.
+#[cfg(windows)]
+fn use_bundled_gstreamer() {
+    let Some(plugins) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("gstreamer-1.0")))
+        .filter(|plugins| plugins.is_dir())
+    else {
+        return;
+    };
+    let mut variables = vec![
+        ("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.into_os_string()),
+        // Los de otra versión instalada en el equipo no son compatibles.
+        ("GST_PLUGIN_PATH_1_0", "".into()),
+        // Sin gst-plugin-scanner, los plugins se examinan en este mismo proceso.
+        ("GST_REGISTRY_FORK", "no".into()),
+    ];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        // Registro propio, para no mezclarlo con el de un GStreamer instalado.
+        let folder = std::path::Path::new(&local).join("capture-video-visualizer");
+        if std::fs::create_dir_all(&folder).is_ok() {
+            variables.push(("GST_REGISTRY_1_0", folder.join("gstreamer.bin").into()));
+        }
+    }
+    for (name, value) in variables {
+        // SAFETY: es lo primero que hace el programa; no hay otros hilos.
+        unsafe { std::env::set_var(name, value) };
+    }
 }
 
 /// Las acciones solo envían comandos; la UI cambia cuando el motor publica el nuevo estado.
@@ -345,7 +406,14 @@ fn apply(app: &App, event: Event) {
     app.set_message(match &state.status {
         Status::Starting => "Abriendo el dispositivo…".into(),
         Status::Failed(reason) => SharedString::from(reason),
-        _ if devices.is_empty() => "No se encontraron dispositivos de video".into(),
+        Status::Disconnected => format!(
+            "«{}» no está conectado. Se abrirá en cuanto lo conectes.",
+            state.device_name.as_deref().unwrap_or("El dispositivo")
+        )
+        .into(),
+        _ if devices.is_empty() => {
+            "No hay dispositivos de video. Conecta uno y se abrirá solo.".into()
+        }
         _ => "Selecciona un dispositivo de video".into(),
     });
     STATE.set(Some(state));

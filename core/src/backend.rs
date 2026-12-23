@@ -35,4 +35,15 @@ pub struct Inventory {
 /// Origen de dispositivos. Permite añadir hardware que necesite otra API sin tocar el motor.
 pub trait CaptureBackend: Send {
     fn discover(&self) -> Result<Inventory>;
+
+    /// Llama a `changed` cuando se conecta o desconecta algo, hasta soltar el resultado.
+    /// Puede avisar de más: quien lo usa vuelve a llamar a `discover`.
+    fn watch(&self, _changed: OnChange) -> Option<Watch> {
+        None
+    }
 }
+
+pub type OnChange = Arc<dyn Fn() + Send + Sync>;
+
+/// Mantiene activa la vigilancia de dispositivos.
+pub type Watch = Box<dyn Send>;

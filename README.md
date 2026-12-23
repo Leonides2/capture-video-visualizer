@@ -4,6 +4,15 @@
 
 Visor ligero de capturadoras de video y cámaras, para cuando solo necesitas ver la señal y no todo OBS. Es una app nativa: Rust, [GStreamer](https://gstreamer.freedesktop.org/) para video y audio, y [Slint](https://slint.dev/) para la interfaz.
 
+## Descargar
+
+En [Releases](https://github.com/Leonides2/capture-video-visualizer/releases) hay una versión para cada sistema:
+
+- **Windows**: descomprime el `.zip` completo y abre `capture-video-visualizer.exe`. Incluye GStreamer; no hay que instalar nada, pero el `.exe` no funciona fuera de su carpeta.
+- **Linux**: usa el GStreamer de la distribución, 1.24 o posterior, con los plugins *base* y *good*.
+
+La app recuerda el último dispositivo, su formato y audio, y el volumen. Si ese dispositivo no está conectado, lo espera y lo abre en cuanto aparece; si se desconecta mientras se usa, lo vuelve a abrir al regresar.
+
 ## Compilar y ejecutar
 
 Necesitas [Rust](https://rustup.rs/) y GStreamer 1.24 o posterior con los plugins *base*, *good* y *bad*.
@@ -16,7 +25,7 @@ sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
   fontconfig-devel libxkbcommon-devel mesa-libEGL-devel mesa-libGL-devel
 ```
 
-**Windows (sin probar todavía)**: instala los paquetes *runtime* y *devel* MSVC de [GStreamer](https://gstreamer.freedesktop.org/download/) y añade su carpeta `bin` al `PATH`.
+**Windows**: instala los paquetes *runtime* y *devel* MSVC de [GStreamer](https://gstreamer.freedesktop.org/download/) y añade su carpeta `bin` al `PATH`.
 
 ```bash
 cargo run --release                    # abre la primera capturadora con audio
@@ -34,6 +43,16 @@ cargo test
 
 Añade la app al menú con su icono, en `~/.local`. En Wayland el icono de la ventana solo aparece con la app instalada.
 
+### Publicar una versión
+
+```bash
+git tag v0.4.0 && git push origin v0.4.0
+```
+
+El tag debe apuntar a un commit de `main`. GitHub compila los dos sistemas y publica la versión; con un guion (`v0.4.0-alpha.1`) sale como preliminar.
+
+En Windows, `packaging\windows\bundle.ps1` reúne el `.exe` con la parte de GStreamer que usa la app. Si el motor empieza a usar otro elemento, hay que añadir su plugin a la lista del script.
+
 ### Teclas
 
 `F11` o `F` pantalla completa, `Esc` salir de ella, `M` silenciar, rueda del ratón para el zoom.
@@ -48,9 +67,11 @@ Añade la app al menú con su icono, en `~/.local`. En Wayland el icono de la ve
 | `core/src/engine.rs` | Hilo que posee el pipeline y el estado |
 | `app/src/video/gl.rs` | Video en la GPU, sin copias (Linux) |
 | `app/src/video/software.rs` | Video a través de memoria de CPU (Windows, macOS y `--software`) |
+| `app/src/settings.rs` | Lo que se recuerda entre ejecuciones |
 | `app/ui/` | Interfaz e iconos de los botones |
 | `assets/icons/` | Logo de la app (PNG, ICO e ICNS) |
 | `packaging/linux/` | Entrada del menú e instalador |
+| `packaging/windows/` | Reúne la app con GStreamer |
 
 El motor es el único que modifica el estado. La interfaz envía comandos (`Command`) y se redibuja con el estado que recibe (`Event::State`), así que no puede mostrar algo distinto de lo que ocurre.
 
@@ -71,9 +92,7 @@ A 1080p60 esta capturadora entrega los frames de dos en dos, también al leerla 
 
 ## Pendiente
 
-- Probar y empaquetar en Windows (incluir las DLL de GStreamer).
-- Detectar automáticamente cuándo se conecta o desconecta un dispositivo.
-- Recordar el último dispositivo, formato y volumen.
+- Probar en Windows con capturadoras reales.
 
 ## Licencia
 
