@@ -1,0 +1,77 @@
+name: Release
+# Al subir un tag v* se compila ese commit y se publica en Releases:
+#   git tag v0.4.0 && git push origin v0.4.0
+# Lanzado a mano hace lo mismo, pero sin publicar: deja los paquetes en la ejecución.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: El commit está en main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::$GITHUB_REF_NAME no está en main; solo se publica lo que ya está en main"
+            exit 1
+          }
+
+  build:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      # Un nombre de rama puede llevar barras; un archivo, no.
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'prueba' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: build
+      - name: Empaquetar
+        run: |
+          mkdir dist
+          for platform in linux windows; do
+            name="capture-video-visualizer-$VERSION-$platform-x86_64"
+            mv "build/capture-video-visualizer-$platform-x86_64" "$name"
+            cp LICENSE README.md "$name/"
+          done
+          # Los artefactos no conservan el permiso de ejecución.
+          chmod +x "capture-video-visualizer-$VERSION-linux-x86_64/capture-video-visualizer"
+          tar -czf "dist/capture-video-visualizer-$VERSION-linux-x86_64.tar.gz" \
+            "capture-video-visualizer-$VERSION-linux-x86_64"
+          zip -qr "dist/capture-video-visualizer-$VERSION-windows-x86_64.zip" \
+            "capture-video-visualizer-$VERSION-windows-x86_64"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+      - name: Publicar
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Al repetir la ejecución solo se reemplazan los archivos.
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" dist/* --clobber
+            exit
+          fi
+          # v0.4.0-alpha.1 es una versión preliminar; v0.4.0, no.
+          [[ "$VERSION" == *-* ]] && prerelease=--prerelease || prerelease=
+          gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" \
+            --generate-notes $prerelease
